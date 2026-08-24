@@ -17,9 +17,9 @@
     "bs58": "^6.0.0"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20241230.0",
+    "@cloudflare/workers-types": "^5.20260823.1",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0",
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.125.0"
   }
 }
