@@ -1,6 +1,6 @@
 # Multisig Monitor
 
-Real-time Slack notifications for [Squads Protocol v4](https://squads.so) multisig activity on Solana.
+Real-time Slack and Telegram notifications for [Squads Protocol v4](https://squads.so) multisig activity on Solana.
 
 Monitors configured multisig addresses via [Helius](https://helius.dev) raw webhooks and sends rich Slack notifications when members create, vote on, or execute transactions. Decodes Squads v4 instruction data on-chain — including config transaction actions like adding members or changing thresholds — so notifications include full operational context.
 
@@ -19,7 +19,7 @@ The monitor is implemented in two languages with equivalent functionality. Choos
 | **Rust** | `rs/` | Cloudflare Workers (WASM), AWS Lambda (native binary) |
 | **TypeScript** | `ts/` | Cloudflare Workers, Vercel Edge Functions |
 
-Both implementations produce identical Slack notifications, support the same configuration variables, and parse all 32 Squads v4 instructions.
+Both implementations produce identical Slack notifications, support the same configuration variables, and parse all 32 Squads v4 instructions. Telegram notifications are currently supported by the TypeScript implementation only (Rust support is planned — see [Roadmap](#roadmap-vnext)).
 
 ## Project Structure
 
@@ -135,7 +135,16 @@ All configuration is provided through environment variables. The same variable n
 |---|---|
 | `MULTISIG_ADDRESSES` | Comma-separated list of Squads v4 multisig addresses to monitor. |
 | `HELIUS_AUTH_TOKEN` | Shared secret you create and configure in both your worker and the Helius webhook. Helius sends it in the `Authorization` header of each POST; the worker validates it. This is not a Helius API key. |
+
+### Notification Channels
+
+At least one channel must be configured: `SLACK_WEBHOOK_URL`, or the `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` pair. When both channels are configured, every notification is sent to both.
+
+| Variable | Description |
+|---|---|
 | `SLACK_WEBHOOK_URL` | Slack incoming webhook URL where notifications are sent. |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot token from [@BotFather](https://t.me/BotFather). Must be set together with `TELEGRAM_CHAT_ID`. **TypeScript implementation only** (Rust support planned). |
+| `TELEGRAM_CHAT_ID` | Telegram chat ID (user, group, or channel) the bot sends notifications to. The bot must be a member of the chat. Must be set together with `TELEGRAM_BOT_TOKEN`. |
 
 **Example:**
 
@@ -143,6 +152,9 @@ All configuration is provided through environment variables. The same variable n
 MULTISIG_ADDRESSES="7nYBkp3kFd9Gf2jK8mNpQr5tUvWx,9xKzmR2pLn4sHj7wBcDfAe8qYt6v"
 HELIUS_AUTH_TOKEN="whsec_a1b2c3d4e5f6"
 SLACK_WEBHOOK_URL="https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX"
+# Optional: also send to Telegram
+TELEGRAM_BOT_TOKEN="123456789:AAExampleBotTokenXXXXXXXXXXXXXXXXXX"
+TELEGRAM_CHAT_ID="-1001234567890"
 ```
 
 ### Optional Filters
@@ -155,7 +167,7 @@ SLACK_WEBHOOK_URL="https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXX
 | `SHOW_TIMESTAMPS` | `false` | Include block timestamp in notifications (`true`/`false`). |
 | `TRUNCATE_ADDRESSES` | `false` | Shorten addresses in display text while keeping full addresses in code blocks (`true`/`false`). |
 | `LOG_LEVEL` | `error` | Structured log verbosity: `error`, `info`, or `debug`. |
-| `MULTISIG_ROUTES` | `""` | Comma-separated `address:webhook_url` pairs for per-multisig notification routing. Unrouted multisigs fall back to `SLACK_WEBHOOK_URL`. Example: `addr1:https://hooks.slack.com/a,addr2:https://hooks.slack.com/b` |
+| `MULTISIG_ROUTES` | `""` | Comma-separated `address:webhook_url` pairs for per-multisig Slack notification routing. Unrouted multisigs fall back to `SLACK_WEBHOOK_URL`. Requires `SLACK_WEBHOOK_URL` to be set — routes without a fallback URL are rejected at startup. Telegram notifications always go to the single configured chat. Example: `addr1:https://hooks.slack.com/a,addr2:https://hooks.slack.com/b` |
 
 **Example — monitor only proposal votes and config changes:**
 
@@ -453,6 +465,11 @@ npm install
 npm test
 npm run lint
 ```
+
+## Roadmap (vNext)
+
+- **`TELEGRAM_ROUTES`** — per-multisig Telegram routing (`address:chat_id` pairs), mirroring `MULTISIG_ROUTES` for Slack.
+- **Telegram support in the Rust implementation** — the TypeScript implementation ships Telegram first; Rust follows once the TS integration is validated in production.
 
 ## License
 

@@ -1,5 +1,8 @@
+import type { NotificationChannel } from "./channel.js";
 import { NotificationFilter, parseCommaList, validateFilter } from "./filter.js";
 import { type LogLevel, parseLogLevel } from "./log.js";
+import * as slack from "./slack.js";
+import * as telegram from "./telegram.js";
 
 export interface DisplayConfig {
   readonly showPermissions: boolean;
@@ -10,17 +13,18 @@ export interface DisplayConfig {
 export interface Config {
   readonly multisigAddresses: readonly string[];
   readonly heliusAuthToken: string;
-  readonly slackWebhookUrl: string;
+  readonly channels: readonly NotificationChannel[];
   readonly filter: NotificationFilter;
   readonly display: DisplayConfig;
   readonly logLevel: LogLevel;
-  readonly routes: ReadonlyMap<string, string>;
 }
 
 export interface Env {
   readonly MULTISIG_ADDRESSES?: string;
   readonly HELIUS_AUTH_TOKEN?: string;
   readonly SLACK_WEBHOOK_URL?: string;
+  readonly TELEGRAM_BOT_TOKEN?: string;
+  readonly TELEGRAM_CHAT_ID?: string;
   readonly INSTRUCTION_TYPES?: string;
   readonly CONFIG_TYPES?: string;
   readonly SHOW_PERMISSIONS?: string;
@@ -30,25 +34,12 @@ export interface Env {
   readonly MULTISIG_ROUTES?: string;
 }
 
+// Each channel module owns parsing and validating its portion of the env; a
+// factory returns undefined when its channel is not configured
+const channelFactories = [slack.fromEnv, telegram.fromEnv];
+
 function parseBool(value: string | undefined): boolean {
   return value?.toLowerCase() === "true";
-}
-
-function parseRoutes(raw: string): Map<string, string> {
-  const routes = new Map<string, string>();
-  if (!raw) return routes;
-  for (const entry of raw.split(",")) {
-    const sep = entry.indexOf(":");
-    if (sep === -1) continue;
-    const addr = entry.slice(0, sep).trim();
-    const url = entry.slice(sep + 1).trim();
-    if (addr && url) routes.set(addr, url);
-  }
-  return routes;
-}
-
-export function resolveWebhookUrl(config: Config, multisig: string): string {
-  return config.routes.get(multisig) ?? config.slackWebhookUrl;
 }
 
 export function loadConfig(env: Env): Config {
@@ -62,9 +53,13 @@ export function loadConfig(env: Env): Config {
     throw new Error("HELIUS_AUTH_TOKEN is required");
   }
 
-  const slackWebhookUrl = env.SLACK_WEBHOOK_URL;
-  if (!slackWebhookUrl) {
-    throw new Error("SLACK_WEBHOOK_URL is required");
+  const channels = channelFactories
+    .map((fromEnv) => fromEnv(env))
+    .filter((channel) => channel !== undefined);
+  if (channels.length === 0) {
+    throw new Error(
+      "at least one notification channel is required: set SLACK_WEBHOOK_URL or TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID",
+    );
   }
 
   const filter: NotificationFilter = {
@@ -81,7 +76,5 @@ export function loadConfig(env: Env): Config {
 
   const logLevel = parseLogLevel(env.LOG_LEVEL);
 
-  const routes = parseRoutes(env.MULTISIG_ROUTES ?? "");
-
-  return { multisigAddresses, heliusAuthToken, slackWebhookUrl, filter, display, logLevel, routes };
+  return { multisigAddresses, heliusAuthToken, channels, filter, display, logLevel };
 }

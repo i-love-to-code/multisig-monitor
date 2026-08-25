@@ -14,4 +14,6 @@ MULTISIG_ROUTES = ""
 
 # Secrets (set via `wrangler secret put`):
 # HELIUS_AUTH_TOKEN
-# SLACK_WEBHOOK_URL
+# SLACK_WEBHOOK_URL (optional if Telegram is configured)
+# TELEGRAM_BOT_TOKEN (optional, set together with TELEGRAM_CHAT_ID)
+# TELEGRAM_CHAT_ID

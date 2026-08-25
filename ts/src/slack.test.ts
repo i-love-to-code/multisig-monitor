@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { buildPayload, buildBatchPayload } from "./slack.js";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { buildPayload, buildBatchPayload, fromEnv } from "./slack.js";
 import type { DisplayConfig } from "./config.js";
 import type { DetectedOperation } from "./squads/index.js";
 import type { SquadsOperation } from "./squads/types.js";
@@ -118,4 +118,104 @@ describe("slack payload", () => {
   it("buildBatchPayload returns empty array for no operations", () => {
     expect(buildBatchPayload([], defaultDisplay)).toHaveLength(0);
   });
+});
+
+describe("slack channel", () => {
+  const SLACK_URL = "https://hooks.slack.com/services/T/B/X";
+  const ROUTED_URL = "https://hooks.slack.com/services/T/B/ROUTED";
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubFetch(): string[] {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return new Response("ok", { status: 200 });
+    });
+    return calls;
+  }
+
+  it("fromEnv returns undefined when slack is not configured", () => {
+    expect(fromEnv({})).toBeUndefined();
+  });
+
+  it("fromEnv returns a channel named slack when a webhook url is set", () => {
+    const channel = fromEnv({ SLACK_WEBHOOK_URL: SLACK_URL });
+    expect(channel?.name).toBe("slack");
+  });
+
+  it("fromEnv throws when routes are set without a default webhook url", () => {
+    expect(() =>
+      fromEnv({
+        MULTISIG_ROUTES: `SMPLDaGKqbPfi8NhZMNGH2fRYU3WbNRZVj3xnTjEjXc:${ROUTED_URL}`,
+      }),
+    ).toThrow("MULTISIG_ROUTES requires SLACK_WEBHOOK_URL to be set");
+  });
+
+  it("sends the batch to the default webhook url", async () => {
+    const calls = stubFetch();
+    const channel = fromEnv({ SLACK_WEBHOOK_URL: SLACK_URL });
+
+    await channel?.sendBatchNotification(
+      [makeOp({ kind: "proposal_approve" })],
+      defaultDisplay,
+    );
+
+    expect(calls).toEqual([SLACK_URL]);
+  });
+
+  it("still sends remaining route groups when one destination fails", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return url === ROUTED_URL
+        ? new Response("gone", { status: 400 })
+        : new Response("ok", { status: 200 });
+    });
+    const channel = fromEnv({
+      SLACK_WEBHOOK_URL: SLACK_URL,
+      MULTISIG_ROUTES: `RoutedMsig1234567890abcdefghijklmnopqrstuv12:${ROUTED_URL}`,
+    });
+
+    await expect(
+      channel?.sendBatchNotification(
+        [
+          {
+            ...makeOp({ kind: "proposal_reject" }),
+            multisig: "RoutedMsig1234567890abcdefghijklmnopqrstuv12",
+          },
+          makeOp({ kind: "proposal_approve" }),
+        ],
+        defaultDisplay,
+      ),
+    ).rejects.toThrow("slack returned status 400");
+
+    // The default-URL group must still have been sent despite the routed failure
+    expect(calls.filter((u) => u === SLACK_URL)).toHaveLength(1);
+  });
+
+  it("groups operations per routed url with fallback to the default", async () => {
+    const calls = stubFetch();
+    const channel = fromEnv({
+      SLACK_WEBHOOK_URL: SLACK_URL,
+      MULTISIG_ROUTES: `RoutedMsig1234567890abcdefghijklmnopqrstuv12:${ROUTED_URL}`,
+    });
+
+    await channel?.sendBatchNotification(
+      [
+        makeOp({ kind: "proposal_approve" }),
+        {
+          ...makeOp({ kind: "proposal_reject" }),
+          multisig: "RoutedMsig1234567890abcdefghijklmnopqrstuv12",
+        },
+      ],
+      defaultDisplay,
+    );
+
+    expect(calls.filter((u) => u === SLACK_URL)).toHaveLength(1);
+    expect(calls.filter((u) => u === ROUTED_URL)).toHaveLength(1);
+  });
+
 });

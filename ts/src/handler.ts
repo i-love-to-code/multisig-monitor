@@ -1,6 +1,5 @@
-import { loadConfig, resolveWebhookUrl, type Env } from "./config.js";
+import { loadConfig, type Config, type Env } from "./config.js";
 import { logError, logInfo, setLogLevel } from "./log.js";
-import { sendBatchNotification } from "./slack.js";
 import { extractOperations, type DetectedOperation } from "./squads/index.js";
 import { parsePayload, validateAuth } from "./webhook.js";
 
@@ -67,31 +66,30 @@ export async function handleWebhook(
     deduped: deduped.length,
   });
 
-  // Group operations by destination webhook URL
-  const groups = new Map<string, DetectedOperation[]>();
-  for (const op of deduped) {
-    const url = resolveWebhookUrl(appConfig, op.multisig);
-    const group = groups.get(url);
-    if (group) {
-      group.push(op);
-    } else {
-      groups.set(url, [op]);
-    }
-  }
-
-  // Send one batched message per destination
-  const results = await Promise.allSettled(
-    [...groups.entries()].map(([url, ops]) =>
-      sendBatchNotification(ops, url, appConfig.display),
-    ),
-  );
-  for (const result of results) {
-    if (result.status === "rejected") {
-      logError("slack notification failed", { error: String(result.reason) });
-    }
-  }
+  await dispatchNotifications(deduped, appConfig);
 
   return new Response("ok");
+}
+
+export async function dispatchNotifications(
+  ops: readonly DetectedOperation[],
+  config: Config,
+): Promise<void> {
+  if (ops.length === 0) return;
+
+  const results = await Promise.allSettled(
+    config.channels.map((channel) =>
+      channel.sendBatchNotification(ops, config.display),
+    ),
+  );
+  results.forEach((result, i) => {
+    if (result.status === "rejected") {
+      logError("notification failed", {
+        channel: config.channels[i]?.name,
+        error: String(result.reason),
+      });
+    }
+  });
 }
 
 export function handleHealth(env: Env): Response {

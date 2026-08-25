@@ -94,6 +94,13 @@ vercel env add SLACK_WEBHOOK_URL
 When prompted, enter: `https://hooks.slack.com/services/T024F6G8L/B07EXAMPLE/xyzExampleTokenHere`
 Select **Sensitive** when asked.
 
+To also (or instead) send notifications to Telegram, add the Telegram variables — at least one channel (Slack or Telegram) must be configured:
+
+```sh
+vercel env add TELEGRAM_BOT_TOKEN
+vercel env add TELEGRAM_CHAT_ID
+```
+
 ## Step 5: Deploy
 
 ```sh

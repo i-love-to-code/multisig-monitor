@@ -88,6 +88,13 @@ npx wrangler secret put SLACK_WEBHOOK_URL
 
 When prompted, enter: `https://hooks.slack.com/services/T024F6G8L/B07EXAMPLE/xyzExampleTokenHere`
 
+To also (or instead) send notifications to Telegram, set the Telegram secrets — at least one channel (Slack or Telegram) must be configured:
+
+```sh
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put TELEGRAM_CHAT_ID
+```
+
 ## Step 6: Deploy
 
 ```sh

@@ -251,9 +251,13 @@ All variables are the same across local, Cloudflare Workers, and Vercel Edge:
 |---|---|---|---|
 | `MULTISIG_ADDRESSES` | Yes | — | Comma-separated multisig addresses |
 | `HELIUS_AUTH_TOKEN` | Yes | — | Shared secret you create for webhook auth |
-| `SLACK_WEBHOOK_URL` | Yes | — | Slack incoming webhook URL |
+| `SLACK_WEBHOOK_URL` | One channel required | — | Slack incoming webhook URL |
+| `TELEGRAM_BOT_TOKEN` | One channel required | — | Telegram bot token (set together with `TELEGRAM_CHAT_ID`) |
+| `TELEGRAM_CHAT_ID` | One channel required | — | Telegram chat ID for notifications |
 | `INSTRUCTION_TYPES` | No | `""` (all) | Comma-separated instruction type filter |
 | `CONFIG_TYPES` | No | `""` (all) | Comma-separated config action filter |
+
+At least one notification channel must be configured: `SLACK_WEBHOOK_URL`, or `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`. When both are set, notifications go to both.
 
 ## Differences Between Local Servers
 

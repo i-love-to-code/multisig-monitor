@@ -1,4 +1,5 @@
-import type { DisplayConfig } from "./config.js";
+import { postJsonWithRetry, type NotificationChannel } from "./channel.js";
+import type { DisplayConfig, Env } from "./config.js";
 import type { DetectedOperation } from "./squads/index.js";
 import type { SquadsOperation, ConfigChange } from "./squads/types.js";
 import {
@@ -214,6 +215,77 @@ function appendOperationDetails(
 }
 
 // ---------------------------------------------------------------------------
+// Channel
+// ---------------------------------------------------------------------------
+
+interface SlackConfig {
+  readonly webhookUrl: string;
+  readonly routes: ReadonlyMap<string, string>;
+}
+
+function parseRoutes(raw: string): Map<string, string> {
+  const routes = new Map<string, string>();
+  if (!raw) return routes;
+  for (const entry of raw.split(",")) {
+    const sep = entry.indexOf(":");
+    if (sep === -1) continue;
+    const addr = entry.slice(0, sep).trim();
+    const url = entry.slice(sep + 1).trim();
+    if (addr && url) routes.set(addr, url);
+  }
+  return routes;
+}
+
+export function fromEnv(env: Env): NotificationChannel | undefined {
+  const webhookUrl = env.SLACK_WEBHOOK_URL || undefined;
+  const routes = parseRoutes(env.MULTISIG_ROUTES ?? "");
+  if (!webhookUrl) {
+    if (routes.size > 0) {
+      throw new Error("MULTISIG_ROUTES requires SLACK_WEBHOOK_URL to be set");
+    }
+    return undefined;
+  }
+
+  const config: SlackConfig = { webhookUrl, routes };
+  return {
+    name: "slack",
+    sendBatchNotification: (ops, display) =>
+      sendGroupedByRoute(ops, config, display),
+  };
+}
+
+// Group operations by destination webhook URL
+async function sendGroupedByRoute(
+  ops: readonly DetectedOperation[],
+  config: SlackConfig,
+  display: DisplayConfig,
+): Promise<void> {
+  const groups = new Map<string, DetectedOperation[]>();
+  for (const op of ops) {
+    const url = config.routes.get(op.multisig) ?? config.webhookUrl;
+    const group = groups.get(url);
+    if (group) {
+      group.push(op);
+    } else {
+      groups.set(url, [op]);
+    }
+  }
+
+  // Send destinations independently so one failing webhook can't block the rest
+  const results = await Promise.allSettled(
+    [...groups.entries()].map(([url, urlOps]) =>
+      sendBatchNotification(urlOps, url, display),
+    ),
+  );
+  const failures = results.filter(
+    (r): r is PromiseRejectedResult => r.status === "rejected",
+  );
+  if (failures.length > 0) {
+    throw new Error(failures.map((f) => String(f.reason)).join("; "));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Send notification
 // ---------------------------------------------------------------------------
 
@@ -225,34 +297,6 @@ export async function sendBatchNotification(
   const payloads = buildBatchPayload(ops, display);
 
   for (const payload of payloads) {
-    const body = JSON.stringify(payload);
-
-    const resp = await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-    });
-
-    if (resp.ok) continue;
-
-    // Retry once on transient errors (rate limit or server error)
-    if (resp.status === 429 || resp.status >= 500) {
-      await sleep(1000);
-      const retry = await fetch(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      });
-      if (!retry.ok) {
-        throw new Error(`slack returned status ${retry.status} after retry`);
-      }
-      continue;
-    }
-
-    throw new Error(`slack returned status ${resp.status}`);
+    await postJsonWithRetry(webhookUrl, JSON.stringify(payload), "slack");
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
