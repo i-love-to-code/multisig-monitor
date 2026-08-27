@@ -2,6 +2,8 @@ pub mod config;
 pub mod error;
 pub mod filter;
 pub mod log;
+pub mod notification;
 pub mod slack;
 pub mod squads;
+pub mod telegram;
 pub mod webhook;

@@ -19,7 +19,7 @@ The monitor is implemented in two languages with equivalent functionality. Choos
 | **Rust** | `rs/` | Cloudflare Workers (WASM), AWS Lambda (native binary) |
 | **TypeScript** | `ts/` | Cloudflare Workers, Vercel Edge Functions |
 
-Both implementations produce identical Slack notifications, support the same configuration variables, and parse all 32 Squads v4 instructions. Telegram notifications are currently supported by the TypeScript implementation only (Rust support is planned — see [Roadmap](#roadmap-vnext)).
+Both implementations produce identical Slack and Telegram notifications, support the same configuration variables, and parse all 32 Squads v4 instructions.
 
 ## Project Structure
 
@@ -143,7 +143,7 @@ At least one channel must be configured: `SLACK_WEBHOOK_URL`, or the `TELEGRAM_B
 | Variable | Description |
 |---|---|
 | `SLACK_WEBHOOK_URL` | Slack incoming webhook URL where notifications are sent. |
-| `TELEGRAM_BOT_TOKEN` | Telegram bot token from [@BotFather](https://t.me/BotFather). Must be set together with `TELEGRAM_CHAT_ID`. **TypeScript implementation only** (Rust support planned). |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot token from [@BotFather](https://t.me/BotFather). Must be set together with `TELEGRAM_CHAT_ID`. |
 | `TELEGRAM_CHAT_ID` | Telegram chat ID (user, group, or channel) the bot sends notifications to. The bot must be a member of the chat. Must be set together with `TELEGRAM_BOT_TOKEN`. |
 
 **Example:**
@@ -465,11 +465,6 @@ npm install
 npm test
 npm run lint
 ```
-
-## Roadmap (vNext)
-
-- **`TELEGRAM_ROUTES`** — per-multisig Telegram routing (`address:chat_id` pairs), mirroring `MULTISIG_ROUTES` for Slack.
-- **Telegram support in the Rust implementation** — the TypeScript implementation ships Telegram first; Rust follows once the TS integration is validated in production.
 
 ## License
 

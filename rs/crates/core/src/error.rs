@@ -12,8 +12,8 @@ pub enum MonitorError {
     #[error("config action decode failed: {0}")]
     ConfigActionDecode(String),
 
-    #[error("slack send failed: status {status}")]
-    SlackSend { status: u16 },
+    #[error("{channel} send failed: status {status}")]
+    ChannelSend { channel: String, status: u16 },
 
     #[error("serialization failed: {0}")]
     Serialization(String),

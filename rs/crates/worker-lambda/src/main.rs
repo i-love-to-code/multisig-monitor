@@ -1,12 +1,13 @@
 mod config;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use futures::future;
 use lambda_http::{Body, Request, Response, run, service_fn};
 use multisig_monitor_core::{
-    log::{DisplayConfig, LogLevel, log_json},
-    slack, squads, webhook,
+    log::{LogLevel, log_json},
+    notification::{self, OutboundRequest},
+    squads, webhook,
 };
 use tokio::time::{Duration, sleep};
 use tracing_subscriber::EnvFilter;
@@ -127,27 +128,24 @@ async fn handle_webhook(
         println!("{json}");
     }
 
-    // Group by destination webhook URL
-    let mut groups: HashMap<String, Vec<&squads::types::DetectedOperation>> = HashMap::new();
-    for op in &deduped {
-        let url = config.resolve_webhook_url(&op.multisig).to_string();
-        groups.entry(url).or_default().push(op);
-    }
-
+    // Build every enabled channel's requests and send them independently
+    let requests = notification::build_requests(&deduped, config)?;
     let client = reqwest::Client::new();
-    let send_futures = groups.into_iter().map(|(url, ops)| {
+    let send_futures = requests.into_iter().map(|request| {
         let client = &client;
-        let display = &config.display;
-        async move { send_batch_slack(client, &ops, &url, display).await }
+        async move {
+            let channel = request.channel;
+            (channel, send_request(client, request).await)
+        }
     });
     let results = future::join_all(send_futures).await;
-    for result in results {
+    for (channel, result) in results {
         if let Err(e) = result
             && let Some(json) = log_json(
                 LogLevel::Error,
                 config.log_level,
-                "slack notification failed",
-                Some(serde_json::json!({ "error": e.to_string() })),
+                "notification failed",
+                Some(serde_json::json!({ "channel": channel, "error": e.to_string() })),
             )
         {
             eprintln!("{json}");
@@ -159,44 +157,49 @@ async fn handle_webhook(
         .body(Body::Text("ok".to_string()))?)
 }
 
-async fn send_batch_slack(
+// POST with a single retry on transient errors, honoring Retry-After
+async fn send_request(
     client: &reqwest::Client,
-    ops: &[&squads::types::DetectedOperation],
-    webhook_url: &str,
-    display: &DisplayConfig,
+    request: OutboundRequest,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let owned: Vec<_> = ops.iter().copied().cloned().collect();
-    let bodies = slack::serialize_batch_payloads(&owned, display)?;
+    let resp = client
+        .post(&request.url)
+        .header("Content-Type", "application/json")
+        .body(request.body.clone())
+        .send()
+        .await?;
 
-    for body in bodies {
-        let resp = client
-            .post(webhook_url)
+    let status = resp.status().as_u16();
+    if (200..300).contains(&status) {
+        return Ok(());
+    }
+
+    if status == 429 || status >= 500 {
+        let retry_after = resp
+            .headers()
+            .get("Retry-After")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        let resp_body = resp.text().await.unwrap_or_default();
+        let delay = notification::retry_delay_ms(retry_after.as_deref(), &resp_body);
+        sleep(Duration::from_millis(delay)).await;
+
+        let retry = client
+            .post(&request.url)
             .header("Content-Type", "application/json")
-            .body(body.clone())
+            .body(request.body)
             .send()
             .await?;
-
-        let status = resp.status().as_u16();
-        if status == 200 {
-            continue;
+        let retry_status = retry.status().as_u16();
+        if !(200..300).contains(&retry_status) {
+            return Err(format!(
+                "{} returned status {retry_status} after retry",
+                request.channel
+            )
+            .into());
         }
-
-        if status == 429 || status >= 500 {
-            sleep(Duration::from_secs(1)).await;
-            let retry = client
-                .post(webhook_url)
-                .header("Content-Type", "application/json")
-                .body(body)
-                .send()
-                .await?;
-            let retry_status = retry.status().as_u16();
-            if retry_status != 200 {
-                return Err(format!("slack returned status {retry_status} after retry").into());
-            }
-            continue;
-        }
-
-        return Err(format!("slack returned status {status}").into());
+        return Ok(());
     }
-    Ok(())
+
+    Err(format!("{} returned status {status}", request.channel).into())
 }

@@ -61,6 +61,8 @@ cargo lambda deploy multisig-monitor-lambda \
   --env-var SLACK_WEBHOOK_URL="https://hooks.slack.com/services/T024F6G8L/B07EXAMPLE/xyzExampleTokenHere"
 ```
 
+To also (or instead) send notifications to Telegram, add `--env-var TELEGRAM_BOT_TOKEN=...` and `--env-var TELEGRAM_CHAT_ID=...` — at least one channel (Slack or Telegram) must be configured.
+
 This creates the Lambda function, uploads the binary, and sets the environment variables.
 
 ### Option B: Using AWS CLI

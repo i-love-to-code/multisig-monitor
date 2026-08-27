@@ -1,12 +1,14 @@
 mod config;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::time::Duration;
 
 use futures::future;
 use multisig_monitor_core::{
     error::MonitorError,
-    log::{DisplayConfig, LogLevel, log_json},
-    slack, squads, webhook,
+    log::{LogLevel, log_json},
+    notification::{self, OutboundRequest},
+    squads, webhook,
 };
 use worker::*;
 
@@ -71,26 +73,20 @@ async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<Respo
         console_log!("{json}");
     }
 
-    // Group by destination webhook URL
-    let mut groups: HashMap<String, Vec<&squads::types::DetectedOperation>> = HashMap::new();
-    for op in &deduped {
-        let url = config.resolve_webhook_url(&op.multisig).to_string();
-        groups.entry(url).or_default().push(op);
-    }
-
-    // Send one batched message per destination
-    let send_futures = groups.into_iter().map(|(url, ops)| {
-        let display = &config.display;
-        async move { send_batch_slack(&ops, &url, display).await }
+    // Build every enabled channel's requests and send them independently
+    let requests = notification::build_requests(&deduped, &config).map_err(to_worker_err)?;
+    let send_futures = requests.into_iter().map(|request| async move {
+        let channel = request.channel;
+        (channel, send_request(request).await)
     });
     let results = future::join_all(send_futures).await;
-    for result in results {
+    for (channel, result) in results {
         if let Err(e) = result
             && let Some(json) = log_json(
                 LogLevel::Error,
                 config.log_level,
-                "slack notification failed",
-                Some(serde_json::json!({ "error": e.to_string() })),
+                "notification failed",
+                Some(serde_json::json!({ "channel": channel, "error": e.to_string() })),
             )
         {
             console_error!("{json}");
@@ -100,68 +96,54 @@ async fn handle_webhook(mut req: Request, ctx: RouteContext<()>) -> Result<Respo
     Response::ok("ok")
 }
 
-async fn send_batch_slack(
-    ops: &[&squads::types::DetectedOperation],
-    webhook_url: &str,
-    display: &DisplayConfig,
-) -> std::result::Result<(), MonitorError> {
-    let owned: Vec<_> = ops.iter().copied().cloned().collect();
-    let bodies = slack::serialize_batch_payloads(&owned, display)?;
+async fn post_json(url: &str, body: &str) -> std::result::Result<Response, MonitorError> {
+    let headers = Headers::new();
+    headers
+        .set("Content-Type", "application/json")
+        .map_err(|e| MonitorError::Platform(e.to_string()))?;
+    let req = Request::new_with_init(
+        url,
+        RequestInit::new()
+            .with_method(Method::Post)
+            .with_headers(headers)
+            .with_body(Some(wasm_bindgen::JsValue::from_str(body))),
+    )
+    .map_err(|e| MonitorError::Platform(e.to_string()))?;
+    Fetch::Request(req)
+        .send()
+        .await
+        .map_err(|e| MonitorError::Platform(e.to_string()))
+}
 
-    for body in bodies {
-        let status = {
-            let headers = Headers::new();
-            headers
-                .set("Content-Type", "application/json")
-                .map_err(|e| MonitorError::Platform(e.to_string()))?;
-            let req = Request::new_with_init(
-                webhook_url,
-                RequestInit::new()
-                    .with_method(Method::Post)
-                    .with_headers(headers)
-                    .with_body(Some(wasm_bindgen::JsValue::from_str(&body))),
-            )
-            .map_err(|e| MonitorError::Platform(e.to_string()))?;
-            Fetch::Request(req)
-                .send()
-                .await
-                .map_err(|e| MonitorError::Platform(e.to_string()))?
-                .status_code()
-        };
-
-        if status == 200 {
-            continue;
-        }
-
-        if status == 429 || status >= 500 {
-            let headers = Headers::new();
-            headers
-                .set("Content-Type", "application/json")
-                .map_err(|e| MonitorError::Platform(e.to_string()))?;
-            let req = Request::new_with_init(
-                webhook_url,
-                RequestInit::new()
-                    .with_method(Method::Post)
-                    .with_headers(headers)
-                    .with_body(Some(wasm_bindgen::JsValue::from_str(&body))),
-            )
-            .map_err(|e| MonitorError::Platform(e.to_string()))?;
-            let retry_status = Fetch::Request(req)
-                .send()
-                .await
-                .map_err(|e| MonitorError::Platform(e.to_string()))?
-                .status_code();
-            if retry_status != 200 {
-                return Err(MonitorError::SlackSend {
-                    status: retry_status,
-                });
-            }
-            continue;
-        }
-
-        return Err(MonitorError::SlackSend { status });
+// POST with a single retry on transient errors, honoring Retry-After
+async fn send_request(request: OutboundRequest) -> std::result::Result<(), MonitorError> {
+    let mut resp = post_json(&request.url, &request.body).await?;
+    let status = resp.status_code();
+    if (200..300).contains(&status) {
+        return Ok(());
     }
-    Ok(())
+
+    if status == 429 || status >= 500 {
+        let retry_after = resp.headers().get("Retry-After").ok().flatten();
+        let resp_body = resp.text().await.unwrap_or_default();
+        let delay = notification::retry_delay_ms(retry_after.as_deref(), &resp_body);
+        Delay::from(Duration::from_millis(delay)).await;
+
+        let retry = post_json(&request.url, &request.body).await?;
+        let retry_status = retry.status_code();
+        if !(200..300).contains(&retry_status) {
+            return Err(MonitorError::ChannelSend {
+                channel: request.channel.to_string(),
+                status: retry_status,
+            });
+        }
+        return Ok(());
+    }
+
+    Err(MonitorError::ChannelSend {
+        channel: request.channel.to_string(),
+        status,
+    })
 }
 
 fn to_worker_err(e: MonitorError) -> Error {

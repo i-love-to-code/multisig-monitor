@@ -1,11 +1,63 @@
 pub mod types;
 
+use std::collections::HashMap;
+
 use crate::{
+    config::EnvReader,
     error::MonitorError,
-    log::DisplayConfig,
+    log::{DisplayConfig, format_timestamp},
     squads::types::{DetectedOperation, SquadsOperation, truncate_address},
 };
 use types::{SlackBlock, SlackPayload};
+
+/// Configuration for the Slack notification channel, parsed and validated by
+/// this module so channel knowledge stays out of the shared config.
+#[derive(Debug, Clone)]
+pub struct SlackConfig {
+    pub webhook_url: String,
+    pub routes: HashMap<String, String>,
+}
+
+impl SlackConfig {
+    /// Returns None when Slack is not configured. MULTISIG_ROUTES without a
+    /// default SLACK_WEBHOOK_URL is a configuration error.
+    pub fn from_reader(reader: &impl EnvReader) -> Result<Option<Self>, MonitorError> {
+        let webhook_url = reader
+            .get_optional("SLACK_WEBHOOK_URL")
+            .filter(|v| !v.is_empty());
+        let routes = reader
+            .get_optional("MULTISIG_ROUTES")
+            .map(|v| parse_routes(&v))
+            .unwrap_or_default();
+
+        match webhook_url {
+            Some(webhook_url) => Ok(Some(Self {
+                webhook_url,
+                routes,
+            })),
+            None if !routes.is_empty() => Err(MonitorError::Config(
+                "MULTISIG_ROUTES requires SLACK_WEBHOOK_URL to be set".to_string(),
+            )),
+            None => Ok(None),
+        }
+    }
+}
+
+pub fn parse_routes(raw: &str) -> HashMap<String, String> {
+    let mut routes = HashMap::new();
+    if raw.is_empty() {
+        return routes;
+    }
+    for entry in raw.split(',') {
+        if let Some((addr, url)) = entry.split_once(':')
+            && !addr.trim().is_empty()
+            && !url.trim().is_empty()
+        {
+            routes.insert(addr.to_string(), url.to_string());
+        }
+    }
+    routes
+}
 
 fn format_address(address: &str, display: &DisplayConfig) -> String {
     if display.truncate_addresses {
@@ -15,26 +67,6 @@ fn format_address(address: &str, display: &DisplayConfig) -> String {
     }
 }
 
-fn format_timestamp(block_time: i64) -> String {
-    // Convert Unix timestamp to UTC datetime string
-    let total_secs = block_time;
-    let secs_of_day = ((total_secs % 86400) + 86400) % 86400;
-    let hh = secs_of_day / 3600;
-    let mm = (secs_of_day % 3600) / 60;
-
-    // Civil date from Unix days using the algorithm from Howard Hinnant
-    let days = total_secs.div_euclid(86400) + 719468;
-    let era = days.div_euclid(146097);
-    let doe = days - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02} UTC")
-}
 
 /// Builds a Slack Block Kit payload for a detected operation.
 pub fn build_payload(op: &DetectedOperation, display: &DisplayConfig) -> SlackPayload {
@@ -383,5 +415,26 @@ mod tests {
     fn batch_payload_empty_for_no_ops() {
         let payloads = build_batch_payload(&[], &DisplayConfig::default());
         assert!(payloads.is_empty());
+    }
+
+    #[test]
+    fn parse_routes_basic() {
+        let routes = parse_routes("addr1:url1,addr2:url2");
+        assert_eq!(routes.len(), 2);
+        assert_eq!(routes["addr1"], "url1");
+        assert_eq!(routes["addr2"], "url2");
+    }
+
+    #[test]
+    fn parse_routes_empty() {
+        assert!(parse_routes("").is_empty());
+    }
+
+    #[test]
+    fn parse_routes_skips_malformed() {
+        let routes = parse_routes("good:url,,bad,:also_bad,ok:fine");
+        assert_eq!(routes.len(), 2);
+        assert_eq!(routes["good"], "url");
+        assert_eq!(routes["ok"], "fine");
     }
 }

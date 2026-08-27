@@ -31,4 +31,6 @@ MULTISIG_ROUTES = ""
 
 # Secrets (set via `wrangler secret put`):
 # HELIUS_AUTH_TOKEN  — shared secret for webhook auth header validation
-# SLACK_WEBHOOK_URL  — Slack incoming webhook endpoint
+# SLACK_WEBHOOK_URL  — Slack incoming webhook endpoint (optional if Telegram is configured)
+# TELEGRAM_BOT_TOKEN — Telegram bot token (optional, set together with TELEGRAM_CHAT_ID)
+# TELEGRAM_CHAT_ID   — Telegram chat the bot sends notifications to

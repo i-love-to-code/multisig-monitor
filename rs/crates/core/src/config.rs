@@ -1,8 +1,8 @@
-use std::collections::HashMap;
-
 use crate::error::MonitorError;
 use crate::filter::{NotificationFilter, parse_comma_list};
 use crate::log::{DisplayConfig, LogLevel, parse_bool, parse_log_level};
+use crate::slack::SlackConfig;
+use crate::telegram::TelegramConfig;
 
 /// Abstraction over platform-specific environment variable access.
 ///
@@ -19,11 +19,11 @@ pub trait EnvReader {
 pub struct Config {
     pub multisig_addresses: Vec<String>,
     pub helius_auth_token: String,
-    pub slack_webhook_url: String,
+    pub slack: Option<SlackConfig>,
+    pub telegram: Option<TelegramConfig>,
     pub filter: NotificationFilter,
     pub display: DisplayConfig,
     pub log_level: LogLevel,
-    pub routes: HashMap<String, String>,
 }
 
 impl Config {
@@ -37,7 +37,17 @@ impl Config {
         }
 
         let helius_auth_token = reader.get_var("HELIUS_AUTH_TOKEN")?;
-        let slack_webhook_url = reader.get_var("SLACK_WEBHOOK_URL")?;
+
+        // Each channel parses and validates its own portion of the env; None
+        // means that channel is not configured
+        let slack = SlackConfig::from_reader(reader)?;
+        let telegram = TelegramConfig::from_reader(reader)?;
+        if slack.is_none() && telegram.is_none() {
+            return Err(MonitorError::Config(
+                "at least one notification channel is required: set SLACK_WEBHOOK_URL or TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID"
+                    .to_string(),
+            ));
+        }
 
         let instruction_types = reader
             .get_optional("INSTRUCTION_TYPES")
@@ -75,49 +85,22 @@ impl Config {
             .map(|v| parse_log_level(&v))
             .unwrap_or(LogLevel::Error);
 
-        let routes = reader
-            .get_optional("MULTISIG_ROUTES")
-            .map(|v| parse_routes(&v))
-            .unwrap_or_default();
-
         Ok(Config {
             multisig_addresses,
             helius_auth_token,
-            slack_webhook_url,
+            slack,
+            telegram,
             filter,
             display,
             log_level,
-            routes,
         })
     }
-
-    pub fn resolve_webhook_url(&self, multisig: &str) -> &str {
-        self.routes
-            .get(multisig)
-            .map(|s| s.as_str())
-            .unwrap_or(&self.slack_webhook_url)
-    }
-}
-
-pub fn parse_routes(raw: &str) -> HashMap<String, String> {
-    let mut routes = HashMap::new();
-    if raw.is_empty() {
-        return routes;
-    }
-    for entry in raw.split(',') {
-        if let Some((addr, url)) = entry.split_once(':')
-            && !addr.trim().is_empty()
-            && !url.trim().is_empty()
-        {
-            routes.insert(addr.to_string(), url.to_string());
-        }
-    }
-    routes
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     struct MockEnv {
         vars: HashMap<String, String>,
@@ -163,7 +146,10 @@ mod tests {
         assert_eq!(config.helius_auth_token, "token123");
         assert_eq!(config.log_level, LogLevel::Error);
         assert!(!config.display.show_permissions);
-        assert!(config.routes.is_empty());
+        let slack = config.slack.expect("slack channel enabled");
+        assert_eq!(slack.webhook_url, "https://hooks.slack.com/test");
+        assert!(slack.routes.is_empty());
+        assert!(config.telegram.is_none());
     }
 
     #[test]
@@ -179,14 +165,91 @@ mod tests {
         let config = Config::from_reader(&env).unwrap();
         assert!(config.display.show_permissions);
         assert_eq!(config.log_level, LogLevel::Debug);
-        assert_eq!(
-            config.resolve_webhook_url("addr1"),
-            "https://other.slack.com/hook"
+        let slack = config.slack.expect("slack channel enabled");
+        assert_eq!(slack.routes["addr1"], "https://other.slack.com/hook");
+        assert_eq!(slack.webhook_url, "https://hooks.slack.com/test");
+    }
+
+    #[test]
+    fn from_reader_telegram_only() {
+        let env = MockEnv::new(&[
+            ("MULTISIG_ADDRESSES", "addr1"),
+            ("HELIUS_AUTH_TOKEN", "tok"),
+            ("TELEGRAM_BOT_TOKEN", "123456:ABC-DEF"),
+            ("TELEGRAM_CHAT_ID", "-1001234567890"),
+        ]);
+        let config = Config::from_reader(&env).unwrap();
+        assert!(config.slack.is_none());
+        let telegram = config.telegram.expect("telegram channel enabled");
+        assert_eq!(telegram.bot_token, "123456:ABC-DEF");
+        assert_eq!(telegram.chat_id, "-1001234567890");
+    }
+
+    #[test]
+    fn from_reader_both_channels() {
+        let env = MockEnv::new(&[
+            ("MULTISIG_ADDRESSES", "addr1"),
+            ("HELIUS_AUTH_TOKEN", "tok"),
+            ("SLACK_WEBHOOK_URL", "https://hooks.slack.com/test"),
+            ("TELEGRAM_BOT_TOKEN", "123456:ABC-DEF"),
+            ("TELEGRAM_CHAT_ID", "-1001234567890"),
+        ]);
+        let config = Config::from_reader(&env).unwrap();
+        assert!(config.slack.is_some());
+        assert!(config.telegram.is_some());
+    }
+
+    #[test]
+    fn from_reader_no_channel_errors() {
+        let env = MockEnv::new(&[
+            ("MULTISIG_ADDRESSES", "addr1"),
+            ("HELIUS_AUTH_TOKEN", "tok"),
+        ]);
+        let err = Config::from_reader(&env).unwrap_err();
+        assert!(err.to_string().contains("at least one notification channel"));
+    }
+
+    #[test]
+    fn from_reader_half_telegram_errors() {
+        let env = MockEnv::new(&[
+            ("MULTISIG_ADDRESSES", "addr1"),
+            ("HELIUS_AUTH_TOKEN", "tok"),
+            ("TELEGRAM_BOT_TOKEN", "123456:ABC-DEF"),
+        ]);
+        let err = Config::from_reader(&env).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together")
         );
-        assert_eq!(
-            config.resolve_webhook_url("unknown"),
-            "https://hooks.slack.com/test"
+    }
+
+    #[test]
+    fn from_reader_routes_without_slack_url_errors() {
+        let env = MockEnv::new(&[
+            ("MULTISIG_ADDRESSES", "addr1"),
+            ("HELIUS_AUTH_TOKEN", "tok"),
+            ("TELEGRAM_BOT_TOKEN", "123456:ABC-DEF"),
+            ("TELEGRAM_CHAT_ID", "-1001234567890"),
+            ("MULTISIG_ROUTES", "addr1:https://other.slack.com/hook"),
+        ]);
+        let err = Config::from_reader(&env).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("MULTISIG_ROUTES requires SLACK_WEBHOOK_URL to be set")
         );
+    }
+
+    #[test]
+    fn from_reader_empty_strings_are_unset() {
+        let env = MockEnv::new(&[
+            ("MULTISIG_ADDRESSES", "addr1"),
+            ("HELIUS_AUTH_TOKEN", "tok"),
+            ("SLACK_WEBHOOK_URL", "https://hooks.slack.com/test"),
+            ("TELEGRAM_BOT_TOKEN", ""),
+            ("TELEGRAM_CHAT_ID", ""),
+        ]);
+        let config = Config::from_reader(&env).unwrap();
+        assert!(config.telegram.is_none());
     }
 
     #[test]
@@ -207,34 +270,4 @@ mod tests {
         assert!(err.to_string().contains("MULTISIG_ADDRESSES is required"));
     }
 
-    #[test]
-    fn parse_routes_basic() {
-        let routes = parse_routes("addr1:url1,addr2:url2");
-        assert_eq!(routes.len(), 2);
-        assert_eq!(routes["addr1"], "url1");
-        assert_eq!(routes["addr2"], "url2");
-    }
-
-    #[test]
-    fn parse_routes_empty() {
-        assert!(parse_routes("").is_empty());
-    }
-
-    #[test]
-    fn parse_routes_skips_malformed() {
-        let routes = parse_routes("good:url,,bad,:also_bad,ok:fine");
-        assert_eq!(routes.len(), 2);
-        assert_eq!(routes["good"], "url");
-        assert_eq!(routes["ok"], "fine");
-    }
-
-    #[test]
-    fn resolve_webhook_url_falls_back_to_default() {
-        let env = minimal_env();
-        let config = Config::from_reader(&env).unwrap();
-        assert_eq!(
-            config.resolve_webhook_url("nonexistent"),
-            "https://hooks.slack.com/test"
-        );
-    }
 }
