@@ -133,7 +133,7 @@ All configuration is provided through environment variables. The same variable n
 
 | Variable | Description |
 |---|---|
-| `MULTISIG_ADDRESSES` | Comma-separated list of Squads v4 multisig addresses to monitor. |
+| `MULTISIG_ADDRESSES` | Comma-separated list of Squads v4 multisig addresses to monitor. Each entry may carry an optional name as `ADDRESS=Name`; named multisigs get a **Vault** line in every notification (TypeScript only for now). Entries may instead be given one per line, which allows commas in names. Example: `addr1=Treasury,addr2` |
 | `HELIUS_AUTH_TOKEN` | Shared secret you create and configure in both your worker and the Helius webhook. Helius sends it in the `Authorization` header of each POST; the worker validates it. This is not a Helius API key. |
 
 ### Notification Channels

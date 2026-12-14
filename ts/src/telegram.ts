@@ -45,8 +45,10 @@ function formatTimestamp(blockTime: number): string {
 // ---------------------------------------------------------------------------
 
 export function buildMessage(op: DetectedOperation, display: DisplayConfig): string {
+  const vaultName = display.multisigNames?.get(op.multisig);
   const lines: string[] = [
     `<b>${escapeHtml(`${emoji(op.operation)} ${displayName(op.operation)}`)}</b>`,
+    ...(vaultName ? [bold("Vault", escapeHtml(vaultName))] : []),
     bold("Multisig", formatAddress(op.multisig, display)),
     bold(memberRole(op.operation), formatAddress(op.member, display)),
   ];

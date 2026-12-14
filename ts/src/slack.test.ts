@@ -219,3 +219,21 @@ describe("slack channel", () => {
   });
 
 });
+
+describe("slack vault name", () => {
+  const multisig = "SMPLDaGKqbPfi8NhZMNGH2fRYU3WbNRZVj3xnTjEjXc";
+
+  it("adds a Vault line above Multisig when the multisig is named", () => {
+    const display: DisplayConfig = {
+      ...defaultDisplay,
+      multisigNames: new Map([[multisig, "Treasury"]]),
+    };
+    const json = JSON.stringify(buildPayload(makeOp({ kind: "proposal_approve" }), display));
+    expect(json).toContain("*Vault:* Treasury\\n*Multisig:*");
+  });
+
+  it("omits the Vault line for an unnamed multisig", () => {
+    const json = JSON.stringify(buildPayload(makeOp({ kind: "proposal_approve" }), defaultDisplay));
+    expect(json).not.toContain("*Vault:*");
+  });
+});

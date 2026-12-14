@@ -56,3 +56,39 @@ describe("config notification channels", () => {
     ).toThrow("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together");
   });
 });
+
+describe("config multisig names", () => {
+  const env: Env = { ...baseEnv, SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/T/B/X" };
+
+  it("accepts optional ADDRESS=Name entries in MULTISIG_ADDRESSES", () => {
+    const config = loadConfig({
+      ...env,
+      MULTISIG_ADDRESSES: "addr1=Treasury, addr2 , addr3 = Ops = Payroll",
+    });
+    expect(config.multisigAddresses).toEqual(["addr1", "addr2", "addr3"]);
+    expect(config.display.multisigNames?.get("addr1")).toBe("Treasury");
+    expect(config.display.multisigNames?.has("addr2")).toBe(false);
+    expect(config.display.multisigNames?.get("addr3")).toBe("Ops = Payroll");
+  });
+
+  it("accepts one entry per line, allowing commas in names", () => {
+    const config = loadConfig({
+      ...env,
+      MULTISIG_ADDRESSES: "\naddr1=Ops, Payroll\naddr2\n",
+    });
+    expect(config.multisigAddresses).toEqual(["addr1", "addr2"]);
+    expect(config.display.multisigNames?.get("addr1")).toBe("Ops, Payroll");
+  });
+
+  it("treats an empty name as unnamed", () => {
+    const config = loadConfig({ ...env, MULTISIG_ADDRESSES: "addr1=" });
+    expect(config.multisigAddresses).toEqual(["addr1"]);
+    expect(config.display.multisigNames?.has("addr1")).toBe(false);
+  });
+
+  it("still requires at least one address", () => {
+    expect(() => loadConfig({ ...env, MULTISIG_ADDRESSES: "=Treasury" })).toThrow(
+      "MULTISIG_ADDRESSES is required",
+    );
+  });
+});

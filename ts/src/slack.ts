@@ -53,10 +53,12 @@ function formatTimestamp(blockTime: number): string {
 // ---------------------------------------------------------------------------
 
 export function buildPayload(op: DetectedOperation, display: DisplayConfig): SlackPayload {
+  const vaultName = display.multisigNames?.get(op.multisig);
+  const vaultLine = vaultName ? `*Vault:* ${vaultName}\n` : "";
   const blocks: SlackBlock[] = [
     header(`${emoji(op.operation)} ${displayName(op.operation)}`),
     section(
-      `*Multisig:* ${formatAddress(op.multisig, display)}\n*${memberRole(op.operation)}:* ${formatAddress(op.member, display)}`,
+      `${vaultLine}*Multisig:* ${formatAddress(op.multisig, display)}\n*${memberRole(op.operation)}:* ${formatAddress(op.member, display)}`,
     ),
   ];
 

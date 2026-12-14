@@ -308,3 +308,26 @@ describe("telegram send", () => {
     expect(attempts).toBe(1);
   });
 });
+
+describe("telegram vault name", () => {
+  const multisig = "SMPLDaGKqbPfi8NhZMNGH2fRYU3WbNRZVj3xnTjEjXc";
+
+  it("adds an escaped Vault line above Multisig when the multisig is named", () => {
+    const display: DisplayConfig = {
+      ...defaultDisplay,
+      multisigNames: new Map([[multisig, "Treasury <main>"]]),
+    };
+    const lines = buildMessage(makeOp({ kind: "proposal_approve" }), display).split("\n");
+    expect(lines[1]).toBe("<b>Vault:</b> Treasury &lt;main&gt;");
+    expect(lines[2]).toContain("<b>Multisig:</b>");
+  });
+
+  it("omits the Vault line for an unnamed multisig", () => {
+    const display: DisplayConfig = {
+      ...defaultDisplay,
+      multisigNames: new Map([["someOtherAddress", "Other"]]),
+    };
+    const text = buildMessage(makeOp({ kind: "proposal_approve" }), display);
+    expect(text).not.toContain("Vault:");
+  });
+});

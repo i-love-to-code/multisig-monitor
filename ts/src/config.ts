@@ -8,6 +8,8 @@ export interface DisplayConfig {
   readonly showPermissions: boolean;
   readonly showTimestamps: boolean;
   readonly truncateAddresses: boolean;
+  // Human-readable names keyed by multisig address, shown as a "Vault" line
+  readonly multisigNames?: ReadonlyMap<string, string>;
 }
 
 export interface Config {
@@ -38,12 +40,31 @@ export interface Env {
 // factory returns undefined when its channel is not configured
 const channelFactories = [slack.fromEnv, telegram.fromEnv];
 
+// Entries are ADDRESS or ADDRESS=Name, separated by commas, or one per line
+// (which lets names contain commas)
+function parseMultisigs(raw: string): { addresses: string[]; names: Map<string, string> } {
+  const addresses: string[] = [];
+  const names = new Map<string, string>();
+  const trimmed = raw.trim();
+  for (const entry of trimmed.split(trimmed.includes("\n") ? "\n" : ",")) {
+    const sep = entry.indexOf("=");
+    const address = (sep === -1 ? entry : entry.slice(0, sep)).trim();
+    if (!address) continue;
+    addresses.push(address);
+    const name = sep === -1 ? "" : entry.slice(sep + 1).trim();
+    if (name) names.set(address, name);
+  }
+  return { addresses, names };
+}
+
 function parseBool(value: string | undefined): boolean {
   return value?.toLowerCase() === "true";
 }
 
 export function loadConfig(env: Env): Config {
-  const multisigAddresses = parseCommaList(env.MULTISIG_ADDRESSES ?? "");
+  const { addresses: multisigAddresses, names: multisigNames } = parseMultisigs(
+    env.MULTISIG_ADDRESSES ?? "",
+  );
   if (multisigAddresses.length === 0) {
     throw new Error("MULTISIG_ADDRESSES is required");
   }
@@ -72,6 +93,7 @@ export function loadConfig(env: Env): Config {
     showPermissions: parseBool(env.SHOW_PERMISSIONS),
     showTimestamps: parseBool(env.SHOW_TIMESTAMPS),
     truncateAddresses: parseBool(env.TRUNCATE_ADDRESSES),
+    multisigNames,
   };
 
   const logLevel = parseLogLevel(env.LOG_LEVEL);
